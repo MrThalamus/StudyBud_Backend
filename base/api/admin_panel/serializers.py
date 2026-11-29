@@ -108,6 +108,7 @@ class AdminRoomSerializer(RoomTopicsMixin, ModelSerializer):
 
 class AdminTopicSerializer(ModelSerializer):
   room_count = SerializerMethodField()
+  rooms_left_without_topic = SerializerMethodField()
   host_names = SerializerMethodField()
 
 
@@ -120,11 +121,18 @@ class AdminTopicSerializer(ModelSerializer):
     # so fall back to counting (0 for a new topic)
     count = getattr(obj, 'room_count', None)
     return count if count is not None else obj.rooms.count()
+
+  def get_rooms_left_without_topic(self, obj):
+    # How many of this topic's rooms have no other topic (they'd show "No topic" if it is deleted).
+    # Same fallback idea as room_count: a freshly created topic has no annotation (and no rooms)
+    count = getattr(obj, 'rooms_left_without_topic', None)
+    if count is not None:
+      return count
+    return sum(1 for room in obj.rooms.all() if room.topics.count() == 1)
+
   def get_host_names(self, obj):
     # Unique usernames of everyone hosting a room in this topic (A-Z)
     return sorted({room.host.username for room in obj.rooms.all() if room.host})
-
-  
 
   # No duplicate topics (case-insensitive), matching the public API's get-or-create
   def validate_name(self, value):

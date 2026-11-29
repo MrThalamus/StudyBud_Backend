@@ -4,7 +4,7 @@ from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import MultiPartParser
-from django.db.models import Count
+from django.db.models import Count, Q
 from ..serializers import JWTLoginSerializer
 from django.db import IntegrityError, transaction
 from base.models import Room, Topic, Message, User
@@ -119,8 +119,15 @@ class AdminRoomViewSet(AdminBaseViewSet):
 
 #---------------------Topics-----------------------------
 class AdminTopicViewSet(AdminBaseViewSet):
+  # Rooms that have exactly one topic: deleting that topic would leave them with none
+  _single_topic_rooms = (
+    Room.objects.annotate(topic_total=Count('topics')).filter(topic_total=1).values('pk')
+  )
   queryset = (
-    Topic.objects.annotate(room_count=Count('rooms', distinct=True))
+    Topic.objects.annotate(
+      room_count=Count('rooms', distinct=True),
+      rooms_left_without_topic=Count('rooms', filter=Q(rooms__in=_single_topic_rooms), distinct=True),
+    )
     .prefetch_related('rooms__host')  # rooms + their hosts in 2 queries total
     .order_by('name')
   )
