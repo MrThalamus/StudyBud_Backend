@@ -120,8 +120,8 @@ class AdminRoomViewSet(AdminBaseViewSet):
 #---------------------Topics-----------------------------
 class AdminTopicViewSet(AdminBaseViewSet):
   queryset = (
-    Topic.objects.annotate(room_count=Count('room'))
-    .prefetch_related('room_set__host')  # rooms + their hosts in 2 queries total
+    Topic.objects.annotate(room_count=Count('rooms', distinct=True))
+    .prefetch_related('rooms__host')  # rooms + their hosts in 2 queries total
     .order_by('name')
   )
   serializer_class = AdminTopicSerializer

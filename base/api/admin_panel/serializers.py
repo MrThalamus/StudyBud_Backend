@@ -119,10 +119,10 @@ class AdminTopicSerializer(ModelSerializer):
     # List/detail come from the annotated queryset; a freshly created topic doesn't,
     # so fall back to counting (0 for a new topic)
     count = getattr(obj, 'room_count', None)
-    return count if count is not None else obj.room_set.count()
+    return count if count is not None else obj.rooms.count()
   def get_host_names(self, obj):
     # Unique usernames of everyone hosting a room in this topic (A-Z)
-    return sorted({room.host.username for room in obj.room_set.all() if room.host})
+    return sorted({room.host.username for room in obj.rooms.all() if room.host})
 
   
 

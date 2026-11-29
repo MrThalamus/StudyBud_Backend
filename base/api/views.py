@@ -123,7 +123,7 @@ def deleteRoom(request, pk):
 @api_view(['GET'])
 def getTopics(request):
   q = request.GET.get('q', '').strip()
-  topics = Topic.objects.filter(name__icontains=q).annotate(room_count=Count('room', distinct=True))
+  topics = Topic.objects.filter(name__icontains=q).annotate(room_count=Count('rooms', distinct=True))
   serializer = TopicSerializer(topics, many=True)
   return Response(serializer.data)
 
