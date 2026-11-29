@@ -1,18 +1,74 @@
-from rest_framework.serializers import ModelSerializer, CharField, ValidationError, ImageField, IntegerField
+from rest_framework.serializers import ModelSerializer, CharField, ValidationError, ImageField, IntegerField, ListField
 from base.models import Room, Topic, Message, User
 from django.contrib.auth.password_validation import validate_password
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from django.db import transaction
+from base.api.topic_helpers import get_or_create_topic
+
+TOPIC_NAME_MAX_LENGTH = Topic._meta.get_field('name').max_length
+MAX_TOPICS_PER_ROOM = 5
 
 
-class RoomSerializer(ModelSerializer):
+class TopicNamesField(ListField):
+  child = CharField(max_length=TOPIC_NAME_MAX_LENGTH)   # every item: text, trimmed, not blank
+
+  def __init__(self, **kwargs):
+    kwargs.setdefault('min_length', 1)
+    kwargs.setdefault('max_length', MAX_TOPICS_PER_ROOM)
+    super().__init__(**kwargs)
+
+  # Writing: the names must be unique, ignoring upper/lower case
+  def to_internal_value(self, data):
+    names = super().to_internal_value(data)   # list, items trimmed, none blank
+    seen = set()
+    for name in names:
+      key = name.lower()
+      if key in seen:
+        raise ValidationError(f'"{name}" is listed more than once.')
+      seen.add(key)
+    return names
+
+  # Reading: take the room's topics and show their names, sorted
+  def get_attribute(self, room):
+    return room.topics
+
+  def to_representation(self, topics):
+    return sorted(topic.name for topic in topics.all())
+
+class RoomTopicsMixin:
+  """Saves a room's `topic_names`. Put it BEFORE ModelSerializer in the class bases."""
+
+  def create(self, validated_data):
+    names = validated_data.pop('topic_names')
+    with transaction.atomic():
+      topics = [get_or_create_topic(name) for name in names]
+      # `topic` (the old single column) keeps the first topic until we remove it in the last step
+      room = super().create({**validated_data, 'topic': topics[0]})
+      room.topics.set(topics)
+    return room
+
+  def update(self, room, validated_data):
+    names = validated_data.pop('topic_names', None)   # None = the request didn't touch topics
+    with transaction.atomic():
+      if names is not None:
+        topics = [get_or_create_topic(name) for name in names]
+        validated_data['topic'] = topics[0]            # keep the old column in sync
+      room = super().update(room, validated_data)
+      if names is not None:
+        room.topics.set(topics)                        # replaces the old list
+    return room
+
+class RoomSerializer(RoomTopicsMixin, ModelSerializer):
   host_name = CharField(source='host.username', read_only=True, allow_null=True)
   host_avatar = ImageField(source='host.avatar', read_only=True, allow_null=True)
-  topic_name = CharField(source='topic.name', read_only=True, allow_null=True)
+  topic_name = CharField(source='topic.name',
+  read_only=True, allow_null=True)
+  topic_names = TopicNamesField()      # was required=False, now required on create
 
   class Meta:
     model = Room
     fields = '__all__'
-    read_only_fields = ['host', 'participants', 'topic']
+    read_only_fields = ['host', 'participants', 'topic', 'topics']
     extra_kwargs = {'topic': {'required': True, 'allow_null': False}} #A room with no topic can be created through the API but not through the website.(Fixed)
 
 class TopicSerializer(ModelSerializer):

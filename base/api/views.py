@@ -45,29 +45,24 @@ def getRoute(request):
   ]
   return Response(routes)
 
-#---------------------Helpers-----------------------------
-TOPIC_NAME_MAX_LENGTH = Topic._meta.get_field('name').max_length
-
-def get_or_create_topic(name):
-  # Case-insensitive match so "python" reuses an existing "Python" topic
-  topic = Topic.objects.filter(name__iexact=name).first()
-  if topic is None:
-    topic = Topic.objects.create(name=name)
-  return topic
-
 #---------------------Room-----------------------------
 @api_view(['GET', 'POST'])
 def getRooms(request):
   if request.method == 'GET':
     q = request.GET.get('q', '').strip()
     topic = request.GET.get('topic', '').strip()
-    rooms = Room.objects.select_related('host', 'topic').filter(
-      Q(topic__name__icontains=q) |
-      Q(name__icontains=q) |
-      Q(description__icontains=q)
+    rooms = (
+      Room.objects.select_related('host', 'topic')
+      .prefetch_related('topics')
+      .filter(
+        Q(topics__name__icontains=q) |
+        Q(name__icontains=q) |
+        Q(description__icontains=q)
+      )
     )
     if topic:
-      rooms = rooms.filter(topic__name__iexact=topic)  # exact topic, not a text match
+      rooms = rooms.filter(topics__name__iexact=topic)  # exact topic, not a text match
+    rooms = rooms.distinct()   # a room with 3 matching topics must be listed once
 
     serializer = RoomSerializer(rooms, many=True)
     return Response(serializer.data)
@@ -80,17 +75,9 @@ def getRooms(request):
   if request.user.is_admin:
     return Response({'detail': "Admins can't host rooms."}, status=status.HTTP_403_FORBIDDEN)
 
-
-  topic_name = str(request.data.get('topic_name', '')).strip()
-  if not topic_name:
-    return Response({'topic_name': ['This field is required.']}, status=status.HTTP_400_BAD_REQUEST)
-  if len(topic_name) > TOPIC_NAME_MAX_LENGTH:
-    return Response({'topic_name': [f'Ensure this field has no more than {TOPIC_NAME_MAX_LENGTH} characters.']}, status=status.HTTP_400_BAD_REQUEST)
-
   serializer = RoomSerializer(data=request.data)
   if serializer.is_valid():
-    topic = get_or_create_topic(topic_name)
-    serializer.save(host=request.user, topic=topic)
+    serializer.save(host=request.user)
     return Response(serializer.data, status=status.HTTP_201_CREATED)
   return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
@@ -115,17 +102,9 @@ def updateRoom(request, pk):
    if room.host != request.user:
      return Response(status=status.HTTP_403_FORBIDDEN)
 
-   topic_name = str(request.data.get('topic_name', '')).strip()
-   if len(topic_name) > TOPIC_NAME_MAX_LENGTH:
-     return Response({'topic_name': [f'Ensure this field has no more than {TOPIC_NAME_MAX_LENGTH} characters.']}, status=status.HTTP_400_BAD_REQUEST)
-
    serializer = RoomSerializer(room, data=request.data, partial=True)
    if serializer.is_valid():
-     if topic_name:
-       topic = get_or_create_topic(topic_name)
-       serializer.save(topic=topic)
-     else:
-       serializer.save()
+     serializer.save()
      return Response(serializer.data, status=status.HTTP_200_OK)
    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
@@ -144,7 +123,7 @@ def deleteRoom(request, pk):
 @api_view(['GET'])
 def getTopics(request):
   q = request.GET.get('q', '').strip()
-  topics = Topic.objects.filter(name__icontains=q).annotate(room_count=Count('room'))
+  topics = Topic.objects.filter(name__icontains=q).annotate(room_count=Count('room', distinct=True))
   serializer = TopicSerializer(topics, many=True)
   return Response(serializer.data)
 

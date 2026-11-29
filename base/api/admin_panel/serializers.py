@@ -2,7 +2,7 @@ from rest_framework.serializers import ModelSerializer, ImageField, CharField, S
 from django.contrib.auth import password_validation
 from base.models import Room, Topic, Message, User
 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
-
+from base.api.serializers import TopicNamesField, RoomTopicsMixin
 
 class AdminUserSerializer(ModelSerializer):
   password = CharField(write_only=True, required=False)
@@ -73,9 +73,10 @@ class AdminUserSerializer(ModelSerializer):
     return user
 
 
-class AdminRoomSerializer(ModelSerializer):
+class AdminRoomSerializer(RoomTopicsMixin, ModelSerializer):
   host_name = CharField(source='host.username', read_only=True, allow_null=True)
   topic_name = CharField(source='topic.name', read_only=True, allow_null=True)
+  topic_names = TopicNamesField()   
   participant_names = SerializerMethodField()
   message_count = SerializerMethodField()
 
@@ -91,8 +92,8 @@ class AdminRoomSerializer(ModelSerializer):
   class Meta:
     model = Room
     fields = '__all__'   # host, topic, participants are writable for admin
+    read_only_fields = ['topic', 'topics']   # topics are set only through topic_names
     extra_kwargs = {
-      'topic': {'required': True, 'allow_null': False},  # same rule as public API
       'host': {'required': True, 'allow_null': False},   # every room needs a host
     }
 
