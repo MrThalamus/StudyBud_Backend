@@ -107,12 +107,12 @@ class AdminUserViewSet(AdminBaseViewSet):
 class AdminRoomViewSet(AdminBaseViewSet):
     queryset = (
       Room.objects.select_related('host', 'topic')
-      .prefetch_related('participants')
+      .prefetch_related('participants', 'topics')
       .annotate(message_count=Count('message', distinct=True))
       .order_by('-updated', '-created')  # annotate() drops the model's default ordering
     )
     serializer_class = AdminRoomSerializer
-    search_fields = ['name', 'description', 'topic__name', 'host__username']
+    search_fields = ['name', 'description', 'topics__name', 'host__username']
     ordering_fields = ['id', 'name', 'created', 'updated', 'message_count']
 
 
