@@ -117,7 +117,6 @@ def createRoom(request):
 
         room = Room.objects.create(
             host = request.user,
-            topic = topic,   # old column, removed in the last step
             name = request.POST.get('name'),
             description = request.POST.get('description')
         )
@@ -141,7 +140,6 @@ def updateRoom(request, pk):
         topic_name = request.POST.get('topic')
         topic, created = Topic.objects.get_or_create(name=topic_name)
         room.name = request.POST.get('name')
-        room.topic = topic   # old column, removed in the last step
         room.description = request.POST.get('description')
         room.save()
         room.topics.set([topic])   # this old form edits ONE topic

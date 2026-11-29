@@ -11,6 +11,10 @@ MAX_TOPICS_PER_ROOM = 5
 
 class TopicNamesField(ListField):
   child = CharField(max_length=TOPIC_NAME_MAX_LENGTH)   # every item: text, trimmed, not blank
+  default_error_messages = {
+    'min_length': 'Add at least one topic.',
+    'max_length': f'A room can have at most {MAX_TOPICS_PER_ROOM} topics.',
+  }
 
   def __init__(self, **kwargs):
     kwargs.setdefault('min_length', 1)
@@ -42,8 +46,7 @@ class RoomTopicsMixin:
     names = validated_data.pop('topic_names')
     with transaction.atomic():
       topics = [get_or_create_topic(name) for name in names]
-      # `topic` (the old single column) keeps the first topic until we remove it in the last step
-      room = super().create({**validated_data, 'topic': topics[0]})
+      room = super().create(validated_data)
       room.topics.set(topics)
     return room
 
@@ -52,7 +55,6 @@ class RoomTopicsMixin:
     with transaction.atomic():
       if names is not None:
         topics = [get_or_create_topic(name) for name in names]
-        validated_data['topic'] = topics[0]            # keep the old column in sync
       room = super().update(room, validated_data)
       if names is not None:
         room.topics.set(topics)                        # replaces the old list
@@ -61,15 +63,12 @@ class RoomTopicsMixin:
 class RoomSerializer(RoomTopicsMixin, ModelSerializer):
   host_name = CharField(source='host.username', read_only=True, allow_null=True)
   host_avatar = ImageField(source='host.avatar', read_only=True, allow_null=True)
-  topic_name = CharField(source='topic.name',
-  read_only=True, allow_null=True)
   topic_names = TopicNamesField()      # was required=False, now required on create
 
   class Meta:
     model = Room
     fields = '__all__'
-    read_only_fields = ['host', 'participants', 'topic', 'topics']
-    extra_kwargs = {'topic': {'required': True, 'allow_null': False}} #A room with no topic can be created through the API but not through the website.(Fixed)
+    read_only_fields = ['host', 'participants', 'topics']
 
 class TopicSerializer(ModelSerializer):
   room_count = IntegerField(read_only=True)

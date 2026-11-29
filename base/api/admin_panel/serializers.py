@@ -76,7 +76,6 @@ class AdminUserSerializer(ModelSerializer):
 
 class AdminRoomSerializer(RoomTopicsMixin, ModelSerializer):
   host_name = CharField(source='host.username', read_only=True, allow_null=True)
-  topic_name = CharField(source='topic.name', read_only=True, allow_null=True)
   topic_names = TopicNamesField()   
   participant_names = SerializerMethodField()
   message_count = SerializerMethodField()
@@ -92,8 +91,8 @@ class AdminRoomSerializer(RoomTopicsMixin, ModelSerializer):
 
   class Meta:
     model = Room
-    fields = '__all__'   # host, topic, participants are writable for admin
-    read_only_fields = ['topic', 'topics']   # topics are set only through topic_names
+    fields = '__all__'   # host and participants are writable for admin
+    read_only_fields = ['topics']   # topics are set only through topic_names
     extra_kwargs = {
       'host': {'required': True, 'allow_null': False},   # every room needs a host
     }
@@ -186,11 +185,7 @@ class AdminTopicSerializer(ModelSerializer):
     return topic
 
   def _set_rooms(self, topic, rooms):
-    changed = set(topic.rooms.all()) ^ set(rooms)   # rooms added or removed
     topic.rooms.set(rooms)
-    # The old single `topic` column keeps the room's first topic until we remove it in the last step
-    for room in changed:
-      Room.objects.filter(pk=room.pk).update(topic=room.topics.order_by('id').first())
     # The list query annotated these counts; they're out of date now, so make them recount
     for name in ('room_count', 'rooms_left_without_topic'):
       topic.__dict__.pop(name, None)

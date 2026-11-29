@@ -52,7 +52,7 @@ def getRooms(request):
     q = request.GET.get('q', '').strip()
     topic = request.GET.get('topic', '').strip()
     rooms = (
-      Room.objects.select_related('host', 'topic')
+      Room.objects.select_related('host')
       .prefetch_related('topics')
       .filter(
         Q(topics__name__icontains=q) |
