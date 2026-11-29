@@ -64,13 +64,13 @@ def home(request):
     q = request.GET.get('q', '').strip()
     topics = Topic.objects.all()[0:5]
     rooms = Room.objects.filter(
-        Q(topic__name__icontains=q) |
+        Q(topics__name__icontains=q) |
         Q(name__icontains=q) |
         Q(description__icontains=q)
-    )  
+    ).distinct()  # a room with several matching topics is listed once
 
     room_count = rooms.count()
-    room_messages = Message.objects.filter(Q(room__topic__name__icontains=q))
+    room_messages = Message.objects.filter(Q(room__topics__name__icontains=q)).distinct()
     context = {'rooms':rooms, 'topics': topics, 'room_count': room_count, 'room_messages': room_messages}
     return render(request, 'base/home.html', context)
 
@@ -115,12 +115,13 @@ def createRoom(request):
         topic_name = request.POST.get('topic')
         topic, created = Topic.objects.get_or_create(name=topic_name)
 
-        Room.objects.create(
+        room = Room.objects.create(
             host = request.user,
-            topic = topic,
+            topic = topic,   # old column, removed in the last step
             name = request.POST.get('name'),
             description = request.POST.get('description')
         )
+        room.topics.add(topic)
        
         return redirect('home')
     context ={'form': form, 'topics': topics }
@@ -140,9 +141,10 @@ def updateRoom(request, pk):
         topic_name = request.POST.get('topic')
         topic, created = Topic.objects.get_or_create(name=topic_name)
         room.name = request.POST.get('name')
-        room.topic = topic 
+        room.topic = topic   # old column, removed in the last step
         room.description = request.POST.get('description')
         room.save()
+        room.topics.set([topic])   # this old form edits ONE topic
         return redirect('room', pk=room.id)
 
     context = {'form': form, 'topics': topics, 'room': room}

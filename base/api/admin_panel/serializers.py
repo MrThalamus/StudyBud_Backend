@@ -1,8 +1,9 @@
-from rest_framework.serializers import ModelSerializer, ImageField, CharField, SerializerMethodField, ValidationError
+from rest_framework.serializers import ModelSerializer, ImageField, CharField, SerializerMethodField, ValidationError, PrimaryKeyRelatedField
+from django.db import transaction
 from django.contrib.auth import password_validation
 from base.models import Room, Topic, Message, User
 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
-from base.api.serializers import TopicNamesField, RoomTopicsMixin
+from base.api.serializers import TopicNamesField, RoomTopicsMixin, MAX_TOPICS_PER_ROOM
 
 class AdminUserSerializer(ModelSerializer):
   password = CharField(write_only=True, required=False)
@@ -107,7 +108,11 @@ class AdminRoomSerializer(RoomTopicsMixin, ModelSerializer):
        
 
 class AdminTopicSerializer(ModelSerializer):
+  # The rooms that have this topic. Reading: their ids. Writing: the full new list
+  # (tick a room = add this topic to it, untick = remove it)
+  room_ids = PrimaryKeyRelatedField(source='rooms', many=True, queryset=Room.objects.all(), required=False)
   room_count = SerializerMethodField()
+  rooms_left_without_topic = SerializerMethodField()
   host_names = SerializerMethodField()
 
 
@@ -119,12 +124,19 @@ class AdminTopicSerializer(ModelSerializer):
     # List/detail come from the annotated queryset; a freshly created topic doesn't,
     # so fall back to counting (0 for a new topic)
     count = getattr(obj, 'room_count', None)
-    return count if count is not None else obj.room_set.count()
+    return count if count is not None else obj.rooms.count()
+
+  def get_rooms_left_without_topic(self, obj):
+    # How many of this topic's rooms have no other topic (they'd show "No topic" if it is deleted).
+    # Same fallback idea as room_count: a freshly created topic has no annotation (and no rooms)
+    count = getattr(obj, 'rooms_left_without_topic', None)
+    if count is not None:
+      return count
+    return sum(1 for room in obj.rooms.all() if room.topics.count() == 1)
+
   def get_host_names(self, obj):
     # Unique usernames of everyone hosting a room in this topic (A-Z)
-    return sorted({room.host.username for room in obj.room_set.all() if room.host})
-
-  
+    return sorted({room.host.username for room in obj.rooms.all() if room.host})
 
   # No duplicate topics (case-insensitive), matching the public API's get-or-create
   def validate_name(self, value):
@@ -135,6 +147,53 @@ class AdminTopicSerializer(ModelSerializer):
     if topics.exists():
       raise ValidationError('A topic with this name already exists')
     return name
+
+  # Rules for changing which rooms have this topic
+  def validate(self, data):
+    if 'rooms' not in data:
+      return data   # the request didn't touch the rooms
+    wanted = set(data['rooms'])
+    current = set(self.instance.rooms.all()) if self.instance else set()
+
+    # Unticked rooms: refuse if this is their only topic (every room needs one)
+    stuck = sorted(room.name for room in current - wanted if room.topics.count() == 1)
+    if stuck:
+      raise ValidationError({'room_ids': [
+        f'This is the only topic of: {", ".join(stuck)}. Give them another topic before removing this one.'
+      ]})
+
+    # Newly ticked rooms: refuse if they already have the maximum number of topics
+    full = sorted(room.name for room in wanted - current if room.topics.count() >= MAX_TOPICS_PER_ROOM)
+    if full:
+      raise ValidationError({'room_ids': [
+        f'Already at the limit of {MAX_TOPICS_PER_ROOM} topics: {", ".join(full)}.'
+      ]})
+    return data
+
+  def create(self, validated_data):
+    rooms = validated_data.pop('rooms', [])
+    with transaction.atomic():
+      topic = super().create(validated_data)
+      self._set_rooms(topic, rooms)
+    return topic
+
+  def update(self, topic, validated_data):
+    rooms = validated_data.pop('rooms', None)   # None = leave the rooms as they are
+    with transaction.atomic():
+      topic = super().update(topic, validated_data)
+      if rooms is not None:
+        self._set_rooms(topic, rooms)
+    return topic
+
+  def _set_rooms(self, topic, rooms):
+    changed = set(topic.rooms.all()) ^ set(rooms)   # rooms added or removed
+    topic.rooms.set(rooms)
+    # The old single `topic` column keeps the room's first topic until we remove it in the last step
+    for room in changed:
+      Room.objects.filter(pk=room.pk).update(topic=room.topics.order_by('id').first())
+    # The list query annotated these counts; they're out of date now, so make them recount
+    for name in ('room_count', 'rooms_left_without_topic'):
+      topic.__dict__.pop(name, None)
 
 
 class AdminMessageSerializer(ModelSerializer):
