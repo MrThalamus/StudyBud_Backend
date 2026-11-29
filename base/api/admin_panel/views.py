@@ -106,7 +106,7 @@ class AdminUserViewSet(AdminBaseViewSet):
 #---------------------Rooms-----------------------------
 class AdminRoomViewSet(AdminBaseViewSet):
     queryset = (
-      Room.objects.select_related('host', 'topic')
+      Room.objects.select_related('host')
       .prefetch_related('participants', 'topics')
       .annotate(message_count=Count('message', distinct=True))
       .order_by('-updated', '-created')  # annotate() drops the model's default ordering
