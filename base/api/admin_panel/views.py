@@ -26,8 +26,67 @@ class AdminBaseViewSet(viewsets.ModelViewSet):
   filter_backends = [filters.SearchFilter, filters.OrderingFilter]
 
 
+#---------------------File import (shared by users and topics)-----------------------------
+class ImportMixin:
+  """Adds run_import(): file -> rows -> one serializer per row. Partial success: good rows are
+  saved, bad rows are reported with their line number."""
+  import_required = ('email', 'username', 'name', 'password')   # columns the file must have
+  import_optional = ('bio',)                                    # columns it may have
+
+  def prepare_row(self, data):
+    """Turn the file's cells into what the serializer expects. Raise ValidationError({field: [msg]})
+    to reject the row. The default changes nothing (users and topics need no conversion)."""
+    return data
+
+  def run_import(self, request, label_field):
+    upload = request.FILES.get('file')
+    if upload is None:
+      return Response({'detail': 'No file uploaded. Send it in a form field named "file".'},
+                      status=status.HTTP_400_BAD_REQUEST)
+
+    # File -> rows. Any whole-file problem (type, size, encoding, header, limits) is a 400
+    try:
+      rows = parse_upload(upload, required=self.import_required, optional=self.import_optional)
+    except ImportFileError as e:
+      return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    created, errors = 0, []
+
+    def fail(row, row_errors):
+      # label = what the admin recognises the row by (email for users, name for topics)
+      errors.append({'row': row.line, 'label': row.data.get(label_field, ''), 'errors': row_errors})
+
+    for row in rows:
+      if row.problem:                       # wrong number of values on this line
+        fail(row, {'detail': [row.problem]})
+        continue
+
+      try:
+        data = self.prepare_row(row.data)
+      except ValidationError as e:          # e.g. no user has this email
+        fail(row, e.detail)
+        continue
+
+      serializer = self.get_serializer(data=data)
+      if not serializer.is_valid():         # same rules as the "Create" form
+        fail(row, serializer.errors)
+        continue
+
+      try:
+        with transaction.atomic():
+          serializer.save()
+      except IntegrityError:                # taken by another request at the same moment
+        fail(row, {'detail': ['This value was just taken by another request.']})
+        continue
+
+      created += 1
+
+    return Response({'created': created, 'failed': len(errors), 'errors': errors},
+                    status=status.HTTP_200_OK)
+
+
 #---------------------Users-----------------------------
-class AdminUserViewSet(AdminBaseViewSet):
+class AdminUserViewSet(ImportMixin, AdminBaseViewSet):
   queryset = User.objects.all().order_by('-date_joined')
   serializer_class = AdminUserSerializer
   search_fields = ['email', 'username', 'name']
@@ -57,54 +116,14 @@ class AdminUserViewSet(AdminBaseViewSet):
     if instance == self.request.user:
       raise PermissionDenied("You can't delete your own account.")
     instance.delete()
-# File upload
+
   @action(detail=False, methods=['post'], url_path='import', parser_classes=[MultiPartParser])
   def import_users(self, request):
-    upload = request.FILES.get('file')
-    if upload is None:
-      return Response({'detail': 'No file uploaded. Send it in a form field named "file".'},
-                      status=status.HTTP_400_BAD_REQUEST)
-
-    # File -> rows. Any whole-file problem (type, size, encoding, header, limits) is a 400
-    try:
-      rows = parse_upload(upload)
-    except ImportFileError as e:
-      return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-    created, errors = [], []
-
-    def fail(row, row_errors):
-      errors.append({'row': row.line, 'email': row.data['email'], 'errors': row_errors})
-
-    for row in rows:
-      if row.problem:                       # wrong number of values on this line
-        fail(row, {'detail': [row.problem]})
-        continue
-
-      serializer = self.get_serializer(data=row.data)
-      if not serializer.is_valid():         # same rules as the "Create user" form
-        fail(row, serializer.errors)
-        continue
-
-      try:
-        with transaction.atomic():
-          user = serializer.save()
-      except IntegrityError:                # taken by another request at the same moment
-        fail(row, {'detail': ['Email or username was just taken by another request.']})
-        continue
-
-      created.append({'row': row.line, 'id': user.id, 'email': user.email})
-
-    return Response({
-      'created': len(created),
-      'failed': len(errors),
-      'created_users': created,
-      'errors': errors,
-    }, status=status.HTTP_200_OK)
+    return self.run_import(request, label_field='email')
 
 
 #---------------------Rooms-----------------------------
-class AdminRoomViewSet(AdminBaseViewSet):
+class AdminRoomViewSet(ImportMixin, AdminBaseViewSet):
     queryset = (
       Room.objects.select_related('host')
       .prefetch_related('participants', 'topics')
@@ -114,11 +133,28 @@ class AdminRoomViewSet(AdminBaseViewSet):
     serializer_class = AdminRoomSerializer
     search_fields = ['name', 'description', 'topics__name', 'host__username']
     ordering_fields = ['id', 'name', 'created', 'updated', 'message_count']
+    import_required = ('name', 'host', 'topics')   # host = the host's email, topics = Python|Django
+    import_optional = ('description',)
+
+    def prepare_row(self, data):
+      # host: the file has an email, the serializer wants a user id
+      host = User.objects.filter(email__iexact=data['host']).first()
+      if host is None:
+        raise ValidationError({'host': [f'No user with the email "{data["host"]}".']})
+
+      # topics: "Python|Django" -> ["Python", "Django"] (the serializer checks 1 to 5, creates new ones)
+      topic_names = [name.strip() for name in data['topics'].split('|') if name.strip()]
+
+      return {**data, 'host': host.pk, 'topic_names': topic_names}
+
+    @action(detail=False, methods=['post'], url_path='import', parser_classes=[MultiPartParser])
+    def import_rooms(self, request):
+      return self.run_import(request, label_field='name')
 
 
 
 #---------------------Topics-----------------------------
-class AdminTopicViewSet(AdminBaseViewSet):
+class AdminTopicViewSet(ImportMixin, AdminBaseViewSet):
   # Rooms that have exactly one topic: deleting that topic would leave them with none
   _single_topic_rooms = (
     Room.objects.annotate(topic_total=Count('topics')).filter(topic_total=1).values('pk')
@@ -134,6 +170,12 @@ class AdminTopicViewSet(AdminBaseViewSet):
   serializer_class = AdminTopicSerializer
   search_fields = ['name']
   ordering_fields = ['id', 'name', 'room_count']
+  import_required = ('name',)   # topics file: one column, "name"
+  import_optional = ()
+
+  @action(detail=False, methods=['post'], url_path='import', parser_classes=[MultiPartParser])
+  def import_topics(self, request):
+    return self.run_import(request, label_field='name')
 
 
 #---------------------Messages-----------------------------
