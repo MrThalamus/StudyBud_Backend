@@ -5,7 +5,10 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from django.db import transaction
 from base.api.topic_helpers import get_or_create_topic
 from rest_framework.exceptions import AuthenticationFailed, Throttled
-from base.api.login_guard import get_client_ip, seconds_locked, record_failure, record_account_failure
+from base.api.login_guard import (
+  get_client_ip, seconds_locked, record_failure, record_account_failure,
+  create_device_token, is_trusted_device, record_device_failure,
+)
 
 TOPIC_NAME_MAX_LENGTH = Topic._meta.get_field('name').max_length
 MAX_TOPICS_PER_ROOM = 5
@@ -150,6 +153,9 @@ class UpdateUserSerializer(ModelSerializer):
 
 
 class JWTLoginSerializer(TokenObtainPairSerializer):
+  # Sent by a browser that logged in before; optional.
+  device_token = CharField(required=False, allow_blank=True, allow_null=True, write_only=True)
+
   @classmethod
   def get_token(cls, user):
     token = super().get_token(user)
@@ -159,30 +165,33 @@ class JWTLoginSerializer(TokenObtainPairSerializer):
   
   def validate(self, attrs):
     attrs['email'] = attrs['email'].lower()
+    device_token = attrs.pop('device_token', None)
+    trusted = is_trusted_device(attrs['email'], device_token)
 
-    # 1. Blocked IP: refuse before checking the password.
+    # 1. Blocked IP: refuse before checking the password, unless the device is trusted.
     ip = get_client_ip(self.context['request'])
-    if ip:
+    if ip and not trusted:
       wait = seconds_locked(ip)
       if wait:
         minutes = -(-wait // 60)   # round up to whole minutes
         unit = 'minute' if minutes == 1 else 'minutes'
         raise Throttled(detail=f'Too many failed login attempts. Try again in {minutes} {unit}.')
 
-    # 2. Check email + password. Wrong → add a strike, then fail as before.
+    # 2. Check email + password. Wrong → add a strike to the device or the IP.
     try:
       data = super().validate(attrs)
     except AuthenticationFailed:
-      if ip:
+      if trusted:
+        record_device_failure(device_token)
+      elif ip:
         record_failure(ip)
-      record_account_failure(attrs['email'])  
+      record_account_failure(attrs['email'])
       raise
 
-    # 3. Correct → same as before.
+    # 3. Correct → tokens, user, and a fresh device token.
     data['user'] = UpdateUserSerializer(self.user).data
+    data['device_token'] = create_device_token(self.user)
     return data
-
-
 
     
     

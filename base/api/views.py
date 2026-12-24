@@ -9,6 +9,7 @@ from rest_framework import status
 from django.db.models import Q, Count
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.exceptions import TokenError
+from .login_guard import create_device_token
 
 
 @api_view(['GET'])
@@ -181,6 +182,7 @@ def registerUser(request):
         'refresh': str(refresh),
         'access': str(refresh.access_token),
         'user': UpdateUserSerializer(user).data,
+        'device_token': create_device_token(user), 
       },
       status=status.HTTP_201_CREATED
     )

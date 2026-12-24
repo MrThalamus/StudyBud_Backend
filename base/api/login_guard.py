@@ -1,7 +1,10 @@
 import ipaddress
 import math
 from datetime import timedelta
-
+import hashlib
+from django.core.cache import cache 
+from django.core import signing
+from django.utils.crypto import constant_time_compare
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -108,3 +111,33 @@ def get_attack_alert():
     'flagged_users': count,
     'window_minutes': minutes,
   }
+
+DEVICE_SALT = 'login-trusted-device'
+
+def create_device_token(user):
+  data = {'id': user.pk, 'pw': user.get_session_auth_hash()}
+  return signing.dumps(data, salt=DEVICE_SALT)
+
+def _device_key(token):
+  return 'login-device:' + hashlib.sha256(token.encode()).hexdigest()
+
+def record_device_failure(token):
+  """Count a wrong password from a trusted device; too many pause its trust."""
+  key = _device_key(token)
+  cache.add(key, 0, timeout=settings.LOGIN_COOLDOWN_MINUTES * 60)
+  cache.incr(key)
+
+def is_trusted_device(email, token):
+  if not token:
+    return False
+  if cache.get(_device_key(token), 0) >= settings.LOGIN_MAX_FAILED_ATTEMPTS:  
+    return False 
+  try:
+    data = signing.loads(token, salt=DEVICE_SALT,
+                         max_age=timedelta(days=settings.LOGIN_DEVICE_TRUST_DAYS))
+  except signing.BadSignature:   # faked, damaged or expired
+    return False
+
+  user = User.objects.filter(email=email).first()
+  return (user is not None and data['id'] == user.pk
+          and constant_time_compare(data['pw'], user.get_session_auth_hash()))
