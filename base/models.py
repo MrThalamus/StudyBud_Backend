@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 # from django.contrib.auth.models import User
 from django.contrib.auth.models import AbstractUser
 from django.db.models.deletion import CASCADE
@@ -57,3 +58,22 @@ class Message(models.Model):
 
   def __str__(self):
     return self.body[0:50]
+
+class FailedLoginIP(models.Model):
+  # One row per IP: its strikes and, if blocked, until when.
+  ip = models.GenericIPAddressField(unique=True)
+  failures = models.PositiveIntegerField(default=0)
+  last_failure = models.DateTimeField(null=True, blank=True)
+  locked_until = models.DateTimeField(null=True, blank=True)
+
+  class Meta:
+    ordering = ['-last_failure']
+    verbose_name = 'failed login IP'
+    verbose_name_plural = 'failed login IPs'
+
+  @property
+  def is_locked(self):
+    return self.locked_until is not None and self.locked_until > timezone.now()
+
+  def __str__(self):
+    return f'{self.ip} ({self.failures} failures)'

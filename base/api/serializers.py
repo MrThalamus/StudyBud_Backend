@@ -4,6 +4,8 @@ from django.contrib.auth.password_validation import validate_password
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from django.db import transaction
 from base.api.topic_helpers import get_or_create_topic
+from rest_framework.exceptions import AuthenticationFailed, Throttled
+from base.api.login_guard import get_client_ip, seconds_locked, record_failure
 
 TOPIC_NAME_MAX_LENGTH = Topic._meta.get_field('name').max_length
 MAX_TOPICS_PER_ROOM = 5
@@ -154,12 +156,31 @@ class JWTLoginSerializer(TokenObtainPairSerializer):
     token['username'] = user.username
     token['is_superuser'] = user.is_superuser
     return token
-
+  
   def validate(self, attrs):
     attrs['email'] = attrs['email'].lower()
-    data = super().validate(attrs)
+
+    # 1. Blocked IP: refuse before checking the password.
+    ip = get_client_ip(self.context['request'])
+    if ip:
+      wait = seconds_locked(ip)
+      if wait:
+        minutes = -(-wait // 60)   # round up to whole minutes
+        unit = 'minute' if minutes == 1 else 'minutes'
+        raise Throttled(detail=f'Too many failed login attempts. Try again in {minutes} {unit}.')
+
+    # 2. Check email + password. Wrong → add a strike, then fail as before.
+    try:
+      data = super().validate(attrs)
+    except AuthenticationFailed:
+      if ip:
+        record_failure(ip)
+      raise
+
+    # 3. Correct → same as before.
     data['user'] = UpdateUserSerializer(self.user).data
     return data
+
 
 
     

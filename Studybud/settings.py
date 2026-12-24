@@ -225,3 +225,12 @@ if not DEBUG:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
 
+# Login brute-force protection (IP cooldown)
+
+LOGIN_MAX_FAILED_ATTEMPTS = int(os.environ.get('LOGIN_MAX_FAILED_ATTEMPTS', '5'))
+LOGIN_FAILURE_WINDOW_MINUTES = int(os.environ.get('LOGIN_FAILURE_WINDOW_MINUTES', '15'))
+LOGIN_COOLDOWN_MINUTES = int(os.environ.get('LOGIN_COOLDOWN_MINUTES', '15'))
+
+# Proxies in front of Django that add the client IP to X-Forwarded-For:
+# 0 locally (no proxy), 1 on Render (its load balancer).
+LOGIN_TRUSTED_PROXIES = int(os.environ.get('LOGIN_TRUSTED_PROXIES', '0' if DEBUG else '1'))
