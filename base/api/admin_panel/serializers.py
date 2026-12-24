@@ -10,8 +10,9 @@ class AdminUserSerializer(ModelSerializer):
 
   class Meta:
     model = User
-    fields = ['id', 'email', 'username', 'name', 'bio', 'avatar', 'is_active', 'is_staff', 'is_superuser', 'date_joined', 'last_login', 'password']
-    read_only_fields = ['date_joined', 'last_login']
+    fields = ['id', 'email', 'username', 'name', 'bio', 'avatar', 'is_active', 'is_staff', 'is_superuser', 'date_joined', 'last_login', 'password',
+              'failed_login_count', 'last_failed_login', 'is_flagged']
+    read_only_fields = ['date_joined', 'last_login', 'failed_login_count', 'last_failed_login', 'is_flagged']
     extra_kwargs = {
       'bio': {'allow_blank': True},
     }

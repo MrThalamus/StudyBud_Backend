@@ -3,6 +3,8 @@ from django.utils import timezone
 # from django.contrib.auth.models import User
 from django.contrib.auth.models import AbstractUser
 from django.db.models.deletion import CASCADE
+from datetime import timedelta
+from django.conf import settings
 
 # Create your models here.
 class User(AbstractUser):
@@ -11,6 +13,11 @@ class User(AbstractUser):
   bio = models.TextField(null=True)
 
   avatar= models.ImageField(null=True, default="avatar.svg")
+
+  # Login attack detection: flags the account for the admin, never locks it.
+  failed_login_count = models.PositiveIntegerField(default=0, editable=False)
+  last_failed_login = models.DateTimeField(null=True, editable=False)
+  flagged_at = models.DateTimeField(null=True, editable=False, db_index=True)
 
   USERNAME_FIELD = 'email'
   REQUIRED_FIELDS = ['username', 'name']
@@ -21,7 +28,13 @@ class User(AbstractUser):
   @property
   def is_admin(self):
     return self.is_superuser or self.is_staff
-
+  # True while the account is under attack; turns off by itself after the alert window.
+  @property
+  def is_flagged(self):
+    if self.flagged_at is None:
+      return False
+    window = timedelta(minutes=settings.LOGIN_ALERT_WINDOW_MINUTES)
+    return self.flagged_at > timezone.now() - window
 
 
 class Topic(models.Model):

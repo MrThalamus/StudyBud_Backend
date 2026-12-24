@@ -6,7 +6,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from base.models import FailedLoginIP
+from base.models import FailedLoginIP, User
 
 
 def get_client_ip(request):
@@ -73,3 +73,38 @@ def record_failure(ip):
 def reset(ip):
   """Clear an IP's strikes and block (admin unlock)."""
   FailedLoginIP.objects.filter(ip=ip).update(failures=0, locked_until=None)
+
+
+
+def record_account_failure(email):
+  """Add a strike to this account; flag it when it looks attacked. Never locks it."""
+  now = timezone.now()
+  window = timedelta(minutes=settings.LOGIN_FAILURE_WINDOW_MINUTES)
+
+  with transaction.atomic():
+    user = User.objects.select_for_update().filter(email=email).first()
+    if user is None:
+      return   # no such account, nothing to track
+
+    # Start again from zero if the last strike is too old.
+    if user.last_failed_login is None or now - user.last_failed_login > window:
+      user.failed_login_count = 0
+
+    user.failed_login_count += 1
+    user.last_failed_login = now
+    # Past the limit, every new failure renews the flag while the attack goes on.
+    if user.failed_login_count >= settings.LOGIN_ACCOUNT_SUSPICIOUS_FAILURES:
+      user.flagged_at = now
+    user.save(update_fields=['failed_login_count', 'last_failed_login', 'flagged_at'])
+
+
+def get_attack_alert():
+  """Admin alert: how many accounts were flagged recently, and is that too many?"""
+  minutes = settings.LOGIN_ALERT_WINDOW_MINUTES
+  since = timezone.now() - timedelta(minutes=minutes)
+  count = User.objects.filter(flagged_at__gt=since).count()
+  return {
+    'active': count >= settings.LOGIN_ALERT_USER_THRESHOLD,
+    'flagged_users': count,
+    'window_minutes': minutes,
+  }

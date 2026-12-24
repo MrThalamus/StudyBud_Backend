@@ -5,7 +5,7 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from django.db import transaction
 from base.api.topic_helpers import get_or_create_topic
 from rest_framework.exceptions import AuthenticationFailed, Throttled
-from base.api.login_guard import get_client_ip, seconds_locked, record_failure
+from base.api.login_guard import get_client_ip, seconds_locked, record_failure, record_account_failure
 
 TOPIC_NAME_MAX_LENGTH = Topic._meta.get_field('name').max_length
 MAX_TOPICS_PER_ROOM = 5
@@ -175,6 +175,7 @@ class JWTLoginSerializer(TokenObtainPairSerializer):
     except AuthenticationFailed:
       if ip:
         record_failure(ip)
+      record_account_failure(attrs['email'])  
       raise
 
     # 3. Correct → same as before.

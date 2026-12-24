@@ -8,11 +8,16 @@ from django.db.models import Count, Q
 from ..serializers import JWTLoginSerializer
 from django.db import IntegrityError, transaction
 from base.models import Room, Topic, Message, User
+from base.api.login_guard import get_attack_alert
 from .permissions import IsSuperUser
 from .user_import import ImportFileError, parse_upload
 from .serializers import (
   AdminUserSerializer, AdminRoomSerializer, AdminTopicSerializer, AdminMessageSerializer
 )
+from datetime import timedelta
+from django.conf import settings
+from django.utils import timezone
+from django.db.models import Case, Count, Q, When
 
 class AdminPagination(PageNumberPagination):
   page_size = 20
@@ -91,6 +96,14 @@ class AdminUserViewSet(ImportMixin, AdminBaseViewSet):
   serializer_class = AdminUserSerializer
   search_fields = ['email', 'username', 'name']
   ordering_fields = ['id', 'date_joined', 'last_login', 'username']
+
+  def get_queryset(self):
+      # Accounts under attack first, then newest first
+      since = timezone.now() - timedelta(minutes=settings.LOGIN_ALERT_WINDOW_MINUTES)
+      return super().get_queryset().order_by(
+        Case(When(flagged_at__gt=since, then=0), default=1),
+        '-date_joined',
+      )
 
   def update(self, request, *args, **kwargs):
     response = super().update(request, *args, **kwargs)
@@ -209,4 +222,5 @@ def adminStats(request):
     'rooms': Room.objects.count(),
     'topics': Topic.objects.count(),
     'messages': Message.objects.count(),
+    'attack_alert': get_attack_alert(),
   }, status=status.HTTP_200_OK)

@@ -230,6 +230,12 @@ if not DEBUG:
 LOGIN_MAX_FAILED_ATTEMPTS = int(os.environ.get('LOGIN_MAX_FAILED_ATTEMPTS', '5'))
 LOGIN_FAILURE_WINDOW_MINUTES = int(os.environ.get('LOGIN_FAILURE_WINDOW_MINUTES', '15'))
 LOGIN_COOLDOWN_MINUTES = int(os.environ.get('LOGIN_COOLDOWN_MINUTES', '15'))
+# Account attack detection: flags accounts for the admin, never locks them.
+# An account is flagged after this many wrong passwords, from any IPs.
+LOGIN_ACCOUNT_SUSPICIOUS_FAILURES = int(os.environ.get('LOGIN_ACCOUNT_SUSPICIOUS_FAILURES', '3'))
+# Alert the admin when this many users were flagged within the last N minutes.
+LOGIN_ALERT_USER_THRESHOLD = int(os.environ.get('LOGIN_ALERT_USER_THRESHOLD', '1'))
+LOGIN_ALERT_WINDOW_MINUTES = int(os.environ.get('LOGIN_ALERT_WINDOW_MINUTES', '15'))
 
 # Proxies in front of Django that add the client IP to X-Forwarded-For:
 # 0 locally (no proxy), 1 on Render (its load balancer).
